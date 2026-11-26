@@ -104,15 +104,14 @@ let test_translate_object_preserves_toplevel_when_present () =
   | Ok () -> ()
   | Error msg -> Alcotest.fail ("test_translate_object_preserves_toplevel_when_present: " ^ msg)
 
-let () =
-  run "Type" [
-    "translate_object", [
-      test_case "object with fields returns no 'self' in env" `Quick test_translate_object_no_self;
-      test_case "object with fields returns no '$' in env" `Quick test_translate_object_no_dollar;
-      test_case "empty object returns no 'self' in env" `Quick test_translate_object_empty_no_self;
-      test_case "empty object returns no '$' in env" `Quick test_translate_object_empty_no_dollar;
-      test_case "object with local returns no 'self' in env" `Quick test_translate_object_with_local_no_self;
-      test_case "object with local returns no '$' in env" `Quick test_translate_object_with_local_no_dollar;
-      test_case "nested object preserves outer '$' reference" `Quick test_translate_object_preserves_toplevel_when_present;
-    ];
-  ]
+let tests = [
+  "translate_object", [
+    test_case "object with fields returns no 'self' in env" `Quick test_translate_object_no_self;
+    test_case "object with fields returns no '$' in env" `Quick test_translate_object_no_dollar;
+    test_case "empty object returns no 'self' in env" `Quick test_translate_object_empty_no_self;
+    test_case "empty object returns no '$' in env" `Quick test_translate_object_empty_no_dollar;
+    test_case "object with local returns no 'self' in env" `Quick test_translate_object_with_local_no_self;
+    test_case "object with local returns no '$' in env" `Quick test_translate_object_with_local_no_dollar;
+    test_case "nested object preserves outer '$' reference" `Quick test_translate_object_preserves_toplevel_when_present;
+  ];
+]

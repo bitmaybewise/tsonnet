@@ -104,9 +104,8 @@ let test_interpret_object_preserves_toplevel_when_present () =
   | Ok () -> ()
   | Error msg -> fail ("test_interpret_object_preserves_toplevel_when_present: " ^ msg)
 
-let () =
-  run "Interpreter" [
-    "interpret_object", [
+let tests = [
+  "interpret_object", [
       test_case "object with fields returns no 'self' in env" `Quick test_interpret_object_no_self;
       test_case "object with fields returns no '$' in env" `Quick test_interpret_object_no_dollar;
       test_case "empty object returns no 'self' in env" `Quick test_interpret_object_empty_no_self;
@@ -114,5 +113,5 @@ let () =
       test_case "object with local returns no 'self' in env" `Quick test_interpret_object_with_local_no_self;
       test_case "object with local returns no '$' in env" `Quick test_interpret_object_with_local_no_dollar;
       test_case "nested object preserves outer '$' reference" `Quick test_interpret_object_preserves_toplevel_when_present;
-    ];
-  ]
+  ];
+]

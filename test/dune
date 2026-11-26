@@ -1,5 +1,5 @@
-(tests
- (names test_env test_interpreter test_type)
+(test
+ (name test_main)
  (libraries tsonnet alcotest qcheck-core qcheck-alcotest)
  (preprocess
   (pps ppx_deriving_qcheck)))

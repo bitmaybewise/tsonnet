@@ -1,3 +1,4 @@
+open Alcotest
 open Tsonnet__Ast
 
 module Env = Tsonnet__Env
@@ -31,22 +32,20 @@ let test_lookup =
   QCheck.Test.make
     ~count:1000
     ~name:"Variable lookup successfully retrieves it from the environment"
-    QCheck.(pair string Ast_gen.arbitrary_expr)
+    QCheck.(pair string Test_ast_gen.arbitrary_expr)
     (fun (varname, expr) ->
       let new_env = Env.Map.add varname expr !local_env in
       local_env := new_env;
       Env.find_var varname new_env ~succ ~err |> Result.is_ok
     )
 
-let () =
-  let open Alcotest in
-  run "Env" [
-    "find_var", [
-      test_case "Undefined variable" `Quick test_undefined_variable;
-      QCheck_alcotest.to_alcotest test_lookup;
-    ];
-    "add_local_when_not_present", [
-      test_case "adds new variable when not present" `Quick test_add_local_when_not_present_adds_new_variable;
-      test_case "preserves existing variable when present" `Quick test_add_local_when_not_present_preserves_existing_variable;
-    ];
-  ]
+let tests = [
+  "find_var", [
+    test_case "Undefined variable" `Quick test_undefined_variable;
+    QCheck_alcotest.to_alcotest test_lookup;
+  ];
+  "add_local_when_not_present", [
+    test_case "adds new variable when not present" `Quick test_add_local_when_not_present_adds_new_variable;
+    test_case "preserves existing variable when present" `Quick test_add_local_when_not_present_preserves_existing_variable;
+  ];
+]
