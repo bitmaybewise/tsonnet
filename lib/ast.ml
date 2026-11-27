@@ -82,6 +82,9 @@ type expr =
   | Ident of position * string
   | Array of position * expr list
   | ParsedObject of position * object_entry list
+  (* [@opaque] is consumed by [ppx_deriving.show] (ppxlib accepts the bare form
+     for [deriving.show.opaque]): it keeps env maps and ids out of [show_expr]
+     debug output. It is not a QCheck attribute -- generators live in test/. *)
   | RuntimeObject of position * (expr Env.Map.t [@opaque]) * ObjectFields.t
   | ObjectPtr of (Env.env_id [@opaque]) * object_scope
   | ObjectFieldAccess of position * object_scope * expr list

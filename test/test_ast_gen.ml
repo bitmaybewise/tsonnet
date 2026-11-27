@@ -7,9 +7,14 @@
 
    The compiler guarantees shape, not coverage: a generator for a new node is
    derived automatically, but nothing checks that it is actually *reached*, nor
-   that [@opaque] fields produce more than one value. [suite] below samples the
-   generator and asserts what it sees, so those regressions fail loudly instead
-   of leaving a silent hole. *)
+   that the payload generators produce more than one value. [tests] below samples
+   the generator and asserts what it sees, so those regressions fail loudly
+   instead of leaving a silent hole.
+
+   Keeping the expected tags in sync with the AST is enforced three ways: the
+   type re-exports below fail to compile when a constructor is added, so do the
+   exhaustive [tag_of_expr] and [visit_children], and the sampled tags are
+   compared against the expected lists in both directions. *)
 
 open Tsonnet__Ast
 
@@ -77,8 +82,8 @@ type expr = Tsonnet__Ast.expr =
   | Ident of position * string
   | Array of position * (expr list [@gen (gen_small_list (gen_expr_sized (n / 2)))])
   | ParsedObject of position * (object_entry list [@gen (gen_small_list (gen_object_entry_sized (n / 2)))])
-  | RuntimeObject of position * (expr Env.Map.t [@opaque] [@gen gen_expr_env_map]) * (ObjectFields.t [@gen gen_object_fields])
-  | ObjectPtr of (Env.env_id [@opaque] [@gen gen_env_id]) * object_scope
+  | RuntimeObject of position * (expr Env.Map.t [@gen gen_expr_env_map]) * (ObjectFields.t [@gen gen_object_fields])
+  | ObjectPtr of (Env.env_id [@gen gen_env_id]) * object_scope
   | ObjectFieldAccess of position * object_scope * (expr list [@gen (gen_small_list (gen_expr_sized (n / 2)))])
   | BinOp of position * bin_op * expr * expr
   | UnaryOp of position * unary_op * expr
@@ -89,7 +94,7 @@ type expr = Tsonnet__Ast.expr =
   | FunctionCall of position * function_call
   | Closure of position * closure
   | If of position * expr * expr * expr option
-  | LazyDefault of string * (expr Env.Map.t [@opaque] [@gen gen_expr_env_map]) * ((string * expr * expr option) list [@gen (gen_small_list (QCheck.Gen.triple QCheck.Gen.string (gen_expr_sized (n / 2)) (QCheck.Gen.option (gen_expr_sized (n / 2)))))]) * expr
+  | LazyDefault of string * (expr Env.Map.t [@gen gen_expr_env_map]) * ((string * expr * expr option) list [@gen (gen_small_list (QCheck.Gen.triple QCheck.Gen.string (gen_expr_sized (n / 2)) (QCheck.Gen.option (gen_expr_sized (n / 2)))))]) * expr
 
 and object_entry = Tsonnet__Ast.object_entry =
   | ObjectField of string * expr
@@ -192,87 +197,100 @@ let note_env st (env : expr Env.Map.t) =
 
 let max_depth = List.fold_left max 0
 
-let rec visit_expr st = function
-  | Unit -> bump st.exprs "Unit"; 1
-  | Null pos -> bump st.exprs "Null"; note_position st pos; 1
+(* Single source of tag names. Exhaustive on purpose: adding a constructor to
+   the AST is a compile error here instead of a silent hole in [expected_*]. *)
+let tag_of_expr : expr -> string = function
+  | Unit -> "Unit"
+  | Null _ -> "Null"
+  | Number _ -> "Number"
+  | Bool _ -> "Bool"
+  | String _ -> "String"
+  | EvaluatedObject _ -> "EvaluatedObject"
+  | Ident _ -> "Ident"
+  | Array _ -> "Array"
+  | ParsedObject _ -> "ParsedObject"
+  | RuntimeObject _ -> "RuntimeObject"
+  | ObjectPtr _ -> "ObjectPtr"
+  | ObjectFieldAccess _ -> "ObjectFieldAccess"
+  | BinOp _ -> "BinOp"
+  | UnaryOp _ -> "UnaryOp"
+  | Local _ -> "Local"
+  | Seq _ -> "Seq"
+  | IndexedExpr _ -> "IndexedExpr"
+  | FunctionDef _ -> "FunctionDef"
+  | FunctionCall _ -> "FunctionCall"
+  | Closure _ -> "Closure"
+  | If _ -> "If"
+  | LazyDefault _ -> "LazyDefault"
+
+let rec visit_expr st expr =
+  bump st.exprs (tag_of_expr expr);
+  visit_children st expr
+
+and visit_children st = function
+  | Unit -> 1
+  | Null pos -> note_position st pos; 1
   | Number (pos, n) ->
-    bump st.exprs "Number";
     note_position st pos;
     (match n with
      | Int _ -> bump st.numbers "Int"
      | Float _ -> bump st.numbers "Float");
     1
-  | Bool (pos, _) -> bump st.exprs "Bool"; note_position st pos; 1
-  | String (pos, _) -> bump st.exprs "String"; note_position st pos; 1
+  | Bool (pos, _) -> note_position st pos; 1
+  | String (pos, _) -> note_position st pos; 1
   | EvaluatedObject (pos, fields) ->
-    bump st.exprs "EvaluatedObject";
     note_position st pos;
     1 + max_depth (List.map (fun (_, e) -> visit_expr st e) fields)
-  | Ident (pos, _) -> bump st.exprs "Ident"; note_position st pos; 1
+  | Ident (pos, _) -> note_position st pos; 1
   | Array (pos, xs) ->
-    bump st.exprs "Array";
     note_position st pos;
     1 + max_depth (List.map (visit_expr st) xs)
   | ParsedObject (pos, xs) ->
-    bump st.exprs "ParsedObject";
     note_position st pos;
     1 + max_depth (List.map (visit_object_entry st) xs)
   | RuntimeObject (pos, env, fields) ->
-    bump st.exprs "RuntimeObject";
     note_position st pos;
     note_env st env;
     if not (ObjectFields.is_empty fields) then incr st.runtime_obj_with_fields;
     1
   | ObjectPtr (_, scope) ->
-    bump st.exprs "ObjectPtr";
     visit_scope st scope;
     1
   | ObjectFieldAccess (pos, scope, chain) ->
-    bump st.exprs "ObjectFieldAccess";
     note_position st pos;
     visit_scope st scope;
     1 + max_depth (List.map (visit_expr st) chain)
   | BinOp (pos, op, a, b) ->
-    bump st.exprs "BinOp";
     note_position st pos;
     bump st.bin_ops (tag (show_bin_op op));
     1 + max (visit_expr st a) (visit_expr st b)
   | UnaryOp (pos, op, e) ->
-    bump st.exprs "UnaryOp";
     note_position st pos;
     bump st.unary_ops (tag (show_unary_op op));
     1 + visit_expr st e
   | Local (pos, bindings) ->
-    bump st.exprs "Local";
     note_position st pos;
     1 + max_depth (List.map (fun (_, e) -> visit_expr st e) bindings)
   | Seq xs ->
-    bump st.exprs "Seq";
     1 + max_depth (List.map (visit_expr st) xs)
   | IndexedExpr (pos, _, e) ->
-    bump st.exprs "IndexedExpr";
     note_position st pos;
     1 + visit_expr st e
   | FunctionDef (pos, def) ->
-    bump st.exprs "FunctionDef";
     note_position st pos;
     1 + visit_function_def st def
   | FunctionCall (pos, call) ->
-    bump st.exprs "FunctionCall";
     note_position st pos;
     1 + visit_function_call st call
   | Closure (pos, c) ->
-    bump st.exprs "Closure";
     note_position st pos;
     1 + visit_closure st c
   | If (pos, cond, then_, else_) ->
-    bump st.exprs "If";
     note_position st pos;
     1 + max (visit_expr st cond)
       (max (visit_expr st then_)
          (Option.fold ~none:0 ~some:(visit_expr st) else_))
   | LazyDefault (_, env, overrides, fallback) ->
-    bump st.exprs "LazyDefault";
     note_env st env;
     1 + max
       (max_depth (List.map (fun (_, e, d) ->
@@ -318,12 +336,28 @@ let sample_stats () =
 
 let st = lazy (sample_stats ())
 
-let expected_exprs = [
-  "Unit"; "Null"; "Number"; "Bool"; "String"; "EvaluatedObject";
-  "Ident"; "Array"; "ParsedObject"; "RuntimeObject"; "ObjectPtr";
+(* Tags reachable from parsed source: every one of these is built by
+   [lib/parser.mly]. *)
+let source_expr_tags = [
+  "Null"; "Number"; "Bool"; "String"; "Ident"; "Array"; "ParsedObject";
   "ObjectFieldAccess"; "BinOp"; "UnaryOp"; "Local"; "Seq"; "IndexedExpr";
-  "FunctionDef"; "FunctionCall"; "Closure"; "If"; "LazyDefault";
+  "FunctionDef"; "FunctionCall"; "Closure"; "If";
 ]
+
+(* Tags the interpreter fabricates internally, never seen in parsed input.
+   The generator reaches them, but with empty/dummy payloads (see
+   [test_pinned_payloads]); real ones are covered by interpreter fixtures. *)
+let interpreted_expr_tags = [
+  "Unit"; "EvaluatedObject"; "RuntimeObject"; "ObjectPtr"; "LazyDefault";
+]
+
+let expected_exprs = source_expr_tags @ interpreted_expr_tags
+
+let expected_entries = ["ObjectField"; "ObjectConditionalField"; "ObjectExpr"]
+let expected_args = ["Positional"; "Named"]
+let expected_scopes = ["Self"; "TopLevel"; "ObjVarRef"]
+let expected_unary_ops = ["Plus"; "Minus"; "Not"; "BitwiseNot"]
+let expected_numbers = ["Int"; "Float"]
 
 let expected_bin_ops = [
   "Add"; "Subtract"; "Multiply"; "Divide"; "Modulo"; "Equality";
@@ -332,60 +366,72 @@ let expected_bin_ops = [
   "LogicalAnd"; "LogicalOr"; "In"; "ShiftLeft"; "ShiftRight";
 ]
 
+let observed tbl = Hashtbl.to_seq_keys tbl |> List.of_seq |> List.sort String.compare
+
+let missing expected tbl = List.filter (fun k -> count tbl k = 0) expected
+
+let unexpected expected tbl =
+  List.filter (fun k -> not (List.mem k expected)) (observed tbl)
+
+let names = function [] -> "none" | xs -> String.concat ", " xs
+
 let report () =
   let st = Lazy.force st in
-  let missing expected tbl =
-    List.filter (fun k -> count tbl k = 0) expected
-  in
   Printf.printf "\n%d samples, max depth %d\n" samples !(st.max_depth);
-  Printf.printf "expr: %s\n" (String.concat ", " expected_exprs);
-  Printf.printf "  missing: %s\n"
-    (match missing expected_exprs st.exprs with [] -> "none" | xs -> String.concat ", " xs);
-  Printf.printf "  counts: %s\n"
+  Printf.printf "source-level expr missing: %s\n" (names (missing source_expr_tags st.exprs));
+  Printf.printf "interpreter-only expr missing: %s\n" (names (missing interpreted_expr_tags st.exprs));
+  Printf.printf "expr generated but unlisted: %s\n" (names (unexpected expected_exprs st.exprs));
+  Printf.printf "expr counts: %s\n"
     (String.concat ", " (List.map (fun k -> Printf.sprintf "%s=%d" k (count st.exprs k)) expected_exprs));
-  Printf.printf "object_entry missing: %s\n"
-    (match missing ["ObjectField"; "ObjectConditionalField"; "ObjectExpr"] st.entries with
-     | [] -> "none" | xs -> String.concat ", " xs);
-  Printf.printf "call_arg missing: %s\n"
-    (match missing ["Positional"; "Named"] st.args with
-     | [] -> "none" | xs -> String.concat ", " xs);
-  Printf.printf "object_scope missing: %s\n"
-    (match missing ["Self"; "TopLevel"; "ObjVarRef"] st.scopes with
-     | [] -> "none" | xs -> String.concat ", " xs);
-  Printf.printf "bin_op missing: %s\n"
-    (match missing expected_bin_ops st.bin_ops with
-     | [] -> "none" | xs -> String.concat ", " xs);
-  Printf.printf "unary_op missing: %s\n"
-    (match missing ["Plus"; "Minus"; "Not"; "BitwiseNot"] st.unary_ops with
-     | [] -> "none" | xs -> String.concat ", " xs);
-  Printf.printf "number missing: %s\n"
-    (match missing ["Int"; "Float"] st.numbers with
-     | [] -> "none" | xs -> String.concat ", " xs);
+  Printf.printf "object_entry missing: %s\n" (names (missing expected_entries st.entries));
+  Printf.printf "call_arg missing: %s\n" (names (missing expected_args st.args));
+  Printf.printf "object_scope missing: %s\n" (names (missing expected_scopes st.scopes));
+  Printf.printf "bin_op missing: %s\n" (names (missing expected_bin_ops st.bin_ops));
+  Printf.printf "unary_op missing: %s\n" (names (missing expected_unary_ops st.unary_ops));
+  Printf.printf "number missing: %s\n" (names (missing expected_numbers st.numbers));
   Printf.printf "distinct non-dummy positions: %d\n" (Hashtbl.length st.positions);
   Printf.printf "RuntimeObject with non-empty fields: %d\n" !(st.runtime_obj_with_fields);
   Printf.printf "exprs carrying a non-empty env: %d\n" !(st.exprs_with_env)
 
-let check_all_present label expected tbl =
-  report ();
-  let missing = List.filter (fun k -> count tbl k = 0) expected in
-  Alcotest.(check (list string)) label [] missing
+let check_present label expected tbl =
+  Alcotest.(check (list string)) (label ^ " (never generated)")
+    [] (missing expected tbl)
 
-let test_expr_constructors () =
+let check_no_unknown label expected tbl =
+  Alcotest.(check (list string)) (label ^ " (generated but not in the expected lists)")
+    [] (unexpected expected tbl)
+
+let check_exact label expected tbl =
+  check_present label expected tbl;
+  check_no_unknown label expected tbl
+
+let test_source_constructors () =
+  report ();
   let st = Lazy.force st in
-  check_all_present "expr constructors never generated" expected_exprs st.exprs
+  check_present "source-level expr constructors" source_expr_tags st.exprs
+
+let test_interpreted_constructors () =
+  report ();
+  let st = Lazy.force st in
+  check_present "interpreter-only expr constructors" interpreted_expr_tags st.exprs
+
+(* A one-way check cannot see a constructor that is generated but missing from
+   the expected lists. The derived generator emits every constructor, so a new
+   one lands in [observed] on the next run and fails here instead of passing
+   silently. *)
+let test_no_unlisted_constructors () =
+  report ();
+  let st = Lazy.force st in
+  check_no_unknown "expr" expected_exprs st.exprs
 
 let test_nested_constructors () =
   let st = Lazy.force st in
-  check_all_present "object_entry constructors never generated"
-    ["ObjectField"; "ObjectConditionalField"; "ObjectExpr"] st.entries;
-  check_all_present "call_arg constructors never generated"
-    ["Positional"; "Named"] st.args;
-  check_all_present "object_scope constructors never generated"
-    ["Self"; "TopLevel"; "ObjVarRef"] st.scopes;
-  check_all_present "bin_op constructors never generated" expected_bin_ops st.bin_ops;
-  check_all_present "unary_op constructors never generated"
-    ["Plus"; "Minus"; "Not"; "BitwiseNot"] st.unary_ops;
-  check_all_present "number constructors never generated" ["Int"; "Float"] st.numbers
+  check_exact "object_entry" expected_entries st.entries;
+  check_exact "call_arg" expected_args st.args;
+  check_exact "object_scope" expected_scopes st.scopes;
+  check_exact "bin_op" expected_bin_ops st.bin_ops;
+  check_exact "unary_op" expected_unary_ops st.unary_ops;
+  check_exact "number" expected_numbers st.numbers
 
 (* The generator is capped with [min n 3] and ppx_deriving_qcheck halves the
    size on every recursion level, so ~4 is the deepest tree it can build. *)
@@ -394,11 +440,13 @@ let test_nesting_depth () =
   let st = Lazy.force st in
   Alcotest.(check bool) "generator nests at least 4 levels deep" true (!(st.max_depth) >= 4)
 
-(* KNOWN GAP: the [@opaque] generics are pinned to constant values, so these
-   counts are 0. Asserting the current behaviour keeps the suite green; when
-   the generators start producing real positions/envs/fields these fail and the
-   checks must be flipped back. *)
-let test_known_gaps () =
+(* PAYLOAD GAPS: the payload generators are pinned to constants for now, so
+   these counts are 0 and [RuntimeObject] is only present structurally (empty
+   fields, empty env). Asserting the current behaviour keeps the suite green;
+   when the generators start producing real positions/envs/fields these fail and
+   the checks must be flipped back. Real interpreted nodes are covered by the
+   interpreter fixtures, not by this generator. *)
+let test_pinned_payloads () =
   report ();
   let st = Lazy.force st in
   Alcotest.(check int) "RuntimeObject fields pinned to empty"
@@ -410,11 +458,13 @@ let test_known_gaps () =
 
 let tests = [
   "reachability", [
-    test_case "every expr constructor is generated" `Quick test_expr_constructors;
+    test_case "every source-level expr constructor is generated" `Quick test_source_constructors;
+    test_case "every interpreter-only expr constructor is generated" `Quick test_interpreted_constructors;
+    test_case "no unlisted expr constructor is generated" `Quick test_no_unlisted_constructors;
     test_case "every nested constructor is generated" `Quick test_nested_constructors;
   ];
   "generation quality", [
     test_case "nesting depth" `Quick test_nesting_depth;
-    test_case "known gaps (pinned opaque values)" `Quick test_known_gaps;
+    test_case "pinned payloads" `Quick test_pinned_payloads;
   ];
 ]
