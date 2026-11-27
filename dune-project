@@ -40,11 +40,12 @@
     :with-test
     (= 0.25)))
   (ppxlib
-   (and
-    :with-test
-    (= 0.36.0)))
+   (= 0.36.0))
+  (ppx_deriving
+   (= 6.1.1))
   (ppx_deriving_qcheck
-   (and :with-test))
+   (and :with-test
+        (= 0.7)))
   ; (bisect_ppx
   ;  (and
   ;   :with-test
