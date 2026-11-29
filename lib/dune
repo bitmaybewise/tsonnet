@@ -1,0 +1,12 @@
+(library
+ (name tsonnet)
+ (instrumentation
+  (backend bisect_ppx))
+ (libraries yojson)
+ (preprocess
+  (pps ppx_deriving.show)))
+
+(menhir
+ (modules parser))
+
+(ocamllex lexer)
